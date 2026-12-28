@@ -1,0 +1,39 @@
+.term-summary-table td:first-child {
+  color: #000000;
+  background: var(--mint-light);
+  text-align: left;
+  padding-left: 6px;
+}
+
+.annual-row td {
+  background: #fff8e7 !important;
+  color: #000000 !important;
+  border-top: 2px solid var(--gold-border);
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 6mm;
+  }
+
+  body {
+    background: #ffffff !important;
+    padding: 0 !important;
+  }
+
+  .portal-container,
+  .no-print {
+    display: none !important;
+  }
+
+  .result-wrapper {
+    margin: 0 !important;
+  }
+
+  .marksheet {
+    max-width: 100% !important;
+    box-shadow: none !important;
+    padding: 10px 12px !important;
+  }
+}
