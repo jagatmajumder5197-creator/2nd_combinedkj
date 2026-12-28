@@ -1,5 +1,5 @@
 const WEB_APP_URL =
-  'https://script.google.com/macros/s/AKfycbxpI3U7ALN14G51CRLJXx-hntoHv-DyGFui8AG8vCQt3ML4OHbIP_PpI-lvwxMlBr96/exec';
+  'https://script.google.com/macros/s/AKfycbyiDr4VgkHxsAOw-sOIE-soh471fH8tY8hZXPGHtVz6U2KAgglLog6wfviNgspOXCuE/exec';
 
 let allStudents = [];
 
@@ -27,13 +27,30 @@ const CLASS_ORDER = [
 ];
 
 function classSortIndex(cls) {
-  const idx = CLASS_ORDER.indexOf(cls);
+  const idx = CLASS_ORDER.indexOf(String(cls || '').trim());
   return idx === -1 ? CLASS_ORDER.length + 1 : idx;
 }
 
 function safeNum(val) {
   const n = Number(val);
-  return isNaN(n) ? 0 : n;
+  return Number.isFinite(n) ? n : 0;
+}
+
+function pickField(obj, keys) {
+  for (const k of keys) {
+    if (obj && obj[k] !== undefined && obj[k] !== null && String(obj[k]).trim() !== '') {
+      return obj[k];
+    }
+  }
+  return '';
+}
+
+function extractRows(payload) {
+  if (Array.isArray(payload)) return payload;
+  if (payload && Array.isArray(payload.data)) return payload.data;
+  if (payload && Array.isArray(payload.students)) return payload.students;
+  if (payload && Array.isArray(payload.rows)) return payload.rows;
+  return [];
 }
 
 window.onload = async () => {
@@ -47,19 +64,26 @@ window.onload = async () => {
   const timeoutId = setTimeout(() => controller.abort(), 12000);
 
   try {
-    const response = await fetch(WEB_APP_URL + '?t=' + Date.now(), {
+    const response = await fetch(`${WEB_APP_URL}?t=${Date.now()}`, {
       method: 'GET',
       cache: 'no-store',
       signal: controller.signal
     });
 
     clearTimeout(timeoutId);
-
-    if (!response.ok) throw new Error('Network response was not ok');
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
     const raw = await response.json();
-    allStudents = Array.isArray(raw) ? raw : (raw.data || raw.students || []);
-    if (!Array.isArray(allStudents)) throw new Error('Invalid JSON Data');
+    allStudents = extractRows(raw).map((row, index) => ({
+      ...row,
+      I_D: pickField(row, ['I_D', 'ID', 'id']) || `${pickField(row, ['CLASS', 'class'])}_${pickField(row, ['ROLL', 'roll'])}_${index}`,
+      CLASS: String(pickField(row, ['CLASS', 'class'])).trim(),
+      ROLL: String(pickField(row, ['ROLL', 'roll'])).trim(),
+      STUDENTS_NAME: String(pickField(row, ['STUDENTS_NAME', 'NAME', 'name'])).trim(),
+      FATHERS_NAME: String(pickField(row, ['FATHERS_NAME', 'GUARDIAN_NAME', 'father'])).trim()
+    }));
+
+    if (!allStudents.length) throw new Error('Empty JSON rows');
 
     loaderWrap.classList.add('hidden');
     classSelect.disabled = false;
@@ -72,7 +96,7 @@ window.onload = async () => {
     console.error('API Error:', err);
     loaderWrap.classList.add('hidden');
     errorBox.classList.remove('hidden');
-    errorBox.innerHTML = '<div>Failed to Load Result Data. Please check Google Apps Script permissions (Must be set to "Anyone").</div>';
+    errorBox.innerHTML = `<div>Failed to Load Result Data.<br><small>${err && err.message ? err.message : 'Check JSON response'}</small></div>`;
   }
 };
 
@@ -83,7 +107,7 @@ function loadClassDropdown() {
   const classes = [...new Set(allStudents.map(s => s.CLASS).filter(Boolean))];
   classes.sort((a, b) => {
     const diff = classSortIndex(a) - classSortIndex(b);
-    return diff !== 0 ? diff : String(a).localeCompare(String(b));
+    return diff !== 0 ? diff : a.localeCompare(b);
   });
 
   classes.forEach(cls => {
@@ -124,13 +148,14 @@ document.getElementById('classSelect').addEventListener('change', function () {
 
   if (!cls) return;
 
-  const students = allStudents.filter(s => String(s.CLASS) === String(cls));
-  students.sort((a, b) => safeNum(a.ROLL) - safeNum(b.ROLL));
+  const students = allStudents
+    .filter(s => s.CLASS === cls)
+    .sort((a, b) => safeNum(a.ROLL) - safeNum(b.ROLL));
 
   students.forEach(student => {
     const option = document.createElement('option');
     option.value = student.I_D;
-    option.textContent = student.STUDENTS_NAME || 'Unknown';
+    option.textContent = student.STUDENTS_NAME || `Roll ${student.ROLL}`;
     studentSelect.appendChild(option);
   });
 });
@@ -156,7 +181,6 @@ function showResult() {
   const resultWrapper = document.getElementById('resultWrapper');
   resultWrapper.classList.remove('hidden');
   resultWrapper.classList.add('animate-pop');
-
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
@@ -165,7 +189,6 @@ function searchAgain() {
   resultWrapper.classList.add('hidden');
   resultWrapper.classList.remove('animate-pop');
   document.querySelector('.portal-container').classList.remove('hidden');
-
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
@@ -180,39 +203,30 @@ function getGrade(percent) {
   return 'D';
 }
 
-function getFmBreakdown(fm, writtenVal, studentClass, subject) {
+function getFmBreakdown(fm, studentClass, subject) {
   if (fm === 100) return { written: 90, oral: 10 };
   if (fm === 25) return { written: '', oral: 25 };
-
   if (fm === 50) {
-    const gkClasses = ['NUR_A', 'NUR_B', 'LKG_A', 'LKG_B'];
-    const isGk = (subject === 'GK');
-
-    if (gkClasses.includes(studentClass) && isGk) {
+    if (['NUR_A', 'NUR_B', 'LKG_A', 'LKG_B'].includes(studentClass) && subject === 'GK') {
       return { written: '', oral: 50 };
     }
-
-    const hindiClasses = ['UKG_A', 'UKG_B', 'I (A)', 'I (B)'];
-    const isHindi = (subject === 'HN' || subject === 'HINDI');
-
-    if (hindiClasses.includes(studentClass) && isHindi) {
+    if (['UKG_A', 'UKG_B', 'I (A)', 'I (B)'].includes(studentClass) && subject === 'HINDI') {
       return { written: 40, oral: 10 };
     }
-
     return { written: 45, oral: 5 };
   }
-
   return { written: fm, oral: 0 };
 }
 
 function calculateRank(cls, studentId) {
   const classStudents = allStudents
-    .filter(s => String(s.CLASS) === String(cls))
+    .filter(s => s.CLASS === cls)
     .map(s => {
+      const gtt = safeNum(pickField(s, ['GTT', 'gtt']));
+      if (gtt > 0) return { id: s.I_D, totalMarks: gtt };
       let total = 0;
       subjects.forEach(sub => {
-        const fm = safeNum(s[sub.fm]);
-        if (fm > 0) {
+        if (safeNum(s[sub.fm]) > 0) {
           total += safeNum(s[sub.written]) + safeNum(s[sub.oral]);
         }
       });
@@ -237,8 +251,6 @@ function renderResult(student) {
   document.getElementById('rollNumber').innerText = student.ROLL || '';
 
   const tbody = document.getElementById('subjectTableBody');
-  tbody.innerHTML = '';
-
   let grandFullMarks = 0;
   let grandObtained = 0;
   let hasFailed = false;
@@ -251,21 +263,14 @@ function renderResult(student) {
     const obtainedWritten = safeNum(student[sub.written]);
     const obtainedOral = safeNum(student[sub.oral]);
     const total = obtainedWritten + obtainedOral;
-    const percentage = fm > 0 ? (total / fm) * 100 : 0;
+    const percentage = (total / fm) * 100;
     const grade = getGrade(percentage);
-
-    if (grade === 'D') {
-      hasFailed = true;
-    }
+    if (grade === 'D') hasFailed = true;
 
     grandFullMarks += fm;
     grandObtained += total;
 
-    const writtenDisplay = (obtainedWritten === 0) ? '-' : obtainedWritten;
-    const oralDisplay = (obtainedOral === 0) ? '-' : obtainedOral;
-
-    const fmStructure = getFmBreakdown(fm, student[sub.written], student.CLASS, sub.name);
-
+    const fmStructure = getFmBreakdown(fm, student.CLASS, sub.name);
     rowsHtml += `
       <tr>
         <td><b>${sub.name}</b></td>
@@ -273,8 +278,8 @@ function renderResult(student) {
         <td>${fmStructure.oral}</td>
         <td>${fm}</td>
         <td class="spacer-col"></td>
-        <td><b>${writtenDisplay}</b></td>
-        <td><b>${oralDisplay}</b></td>
+        <td><b>${obtainedWritten === 0 ? '-' : obtainedWritten}</b></td>
+        <td><b>${obtainedOral === 0 ? '-' : obtainedOral}</b></td>
         <td><b>${total}</b></td>
         <td><b>${Math.round(percentage)}%</b></td>
         <td><b>${grade}</b></td>
@@ -284,49 +289,49 @@ function renderResult(student) {
 
   tbody.innerHTML = rowsHtml;
 
-  const grandPercentage = grandFullMarks > 0 ? (grandObtained / grandFullMarks) * 100 : 0;
-  const grandGrade = getGrade(grandPercentage);
-  const calculatedRank = calculateRank(student.CLASS, student.I_D);
+  const sheetFM = safeNum(pickField(student, ['FM', 'fm']));
+  const sheetObt = safeNum(pickField(student, ['GTT', 'gtt']));
+  const finalFM = sheetFM > 0 ? sheetFM : grandFullMarks;
+  const finalObt = sheetObt > 0 ? sheetObt : grandObtained;
+  const pctRaw = pickField(student, ['PCGTT', 'pcgtt']);
+  const finalPct = pctRaw !== '' ? safeNum(pctRaw) : (finalFM > 0 ? (finalObt / finalFM) * 100 : 0);
+  const finalGrade = String(pickField(student, ['GDGTT', 'gdgtt']) || getGrade(finalPct)).trim();
+  const sheetRank = String(pickField(student, ['ORD', 'RNK', 'ord', 'rnk']) || '').trim();
+  const finalRank = sheetRank || calculateRank(student.CLASS, student.I_D);
+  const artVal = String(pickField(student, ['WRKED', 'ART', 'Art']) || 'A<sup>+</sup>').trim();
 
-  const artVal = student.WRKED || student.ART || student.Art || 'A<sup>+</sup>';
   document.getElementById('artGrade').innerHTML = `<b>${artVal}</b>`;
-
-  document.getElementById('grandFullMarks').innerText = grandFullMarks;
-  document.getElementById('grandTotal').innerHTML = `<b>${grandObtained}</b>`;
-  document.getElementById('grandPercentage').innerHTML = `<b>${grandPercentage.toFixed(2)}%</b>`;
-
-  const resultElem = document.getElementById('grandResult');
-  resultElem.innerHTML = `<b>${hasFailed ? 'SUPPL.' : 'Pass'}</b>`;
-
-  document.getElementById('grandGrade').innerHTML = `<b>${grandGrade}</b>`;
-  document.getElementById('grandRank').innerHTML = `<b>${formatOrdinal(calculatedRank)}</b>`;
+  document.getElementById('grandFullMarks').innerText = finalFM;
+  document.getElementById('grandTotal').innerHTML = `<b>${finalObt}</b>`;
+  document.getElementById('grandPercentage').innerHTML = `<b>${finalPct.toFixed(2)}%</b>`;
+  document.getElementById('grandResult').innerHTML = `<b>${hasFailed ? 'SUPPL.' : 'Pass'}</b>`;
+  document.getElementById('grandGrade').innerHTML = `<b>${finalGrade}</b>`;
+  document.getElementById('grandRank').innerHTML = `<b>${formatOrdinal(finalRank)}</b>`;
 }
 
 function formatOrdinal(value) {
   const n = parseInt(value, 10);
   if (isNaN(n) || value === '' || value === '-') return value;
-
   const lastTwo = n % 100;
   const lastOne = n % 10;
-
-  if (lastTwo >= 11 && lastTwo <= 13) return n + '<sup>th</sup>';
-  if (lastOne === 1) return n + '<sup>st</sup>';
-  if (lastOne === 2) return n + '<sup>nd</sup>';
-  if (lastOne === 3) return n + '<sup>rd</sup>';
-  return n + '<sup>th</sup>';
+  if (lastTwo >= 11 && lastTwo <= 13) return `${n}<sup>th</sup>`;
+  if (lastOne === 1) return `${n}<sup>st</sup>`;
+  if (lastOne === 2) return `${n}<sup>nd</sup>`;
+  if (lastOne === 3) return `${n}<sup>rd</sup>`;
+  return `${n}<sup>th</sup>`;
 }
 
 function downloadPDF() {
   const element = document.getElementById('marksheet');
   const studentName = document.getElementById('studentName').innerText || 'Student';
-
-  const opt = {
+  html2pdf().set({
     margin: 0,
-    filename: 'Result_2nd_Term_' + studentName + '.pdf',
+    filename: `Result_2nd_Term_${studentName}.pdf`,
     image: { type: 'jpeg', quality: 1 },
     html2canvas: { scale: 2, useCORS: true },
     jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
-  };
-
-  html2pdf().set(opt).from(element).save();
+  }).from(element).save();
 }
+```[cite: 1, 2, 4, 5, 6]
+
+GitHub-এ `script.js` রিপ্লেস করে হার্ড রিফ্রেশ (`Ctrl+Shift+R`) দিলেই 2nd Term-এর ড্রপডাউন ও মার্কশিট উঠে আসবে[cite: 2, 4]।
